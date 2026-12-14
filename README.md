@@ -79,15 +79,25 @@ the first lets Firebase accept the sign-in, but the CRM still shows "Access Deni
 
 1. Firebase Console → **Authentication → Users → Add user** (skip this if they will use
    "Continue with Google").
-2. Add their email to `ALLOWED_EMAILS` near the top of `src/APT_CRM_v3.1.jsx`, then redeploy:
+2. Add their email to `CRM_ALLOWED_EMAILS` in `shared/crm-access.js`, then redeploy:
 
 ```js
-const ALLOWED_EMAILS = [
+export const CRM_ALLOWED_EMAILS = Object.freeze([
   "ahsanilyas35@gmail.com",
   "tahafayyazlp@gmail.com",
   // add more team members here
-];
+]);
 ```
+
+That one list is used by the sign-in screen and by the API (`/api/supabase`, `/api/invoice`),
+which verifies the caller's Firebase ID token on every request, so it cannot be bypassed by
+calling the API directly. It is the only list: the old Firestore `crm_config/allowed_emails`
+document is no longer read.
+
+The email address must be verified. "Continue with Google" always is. An account added with
+**Add user** (email + password) is not, so on first sign-in the CRM shows a "Verify your email"
+screen: the person either presses "Continue with Google" or has a verification link emailed
+and clicks it. This is a one-time step per account.
 
 ### 5 — GAS Backend Updates
 

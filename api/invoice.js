@@ -1,7 +1,10 @@
 // Vercel Serverless Function — /api/invoice
 // Generates a PDF invoice via invoice-generator.com, stores it in Supabase storage,
 // and mirrors it to Google Drive (non-blocking — invoice succeeds even if Drive fails).
+// Callers must be signed-in, allowlisted CRM users (see api/_crm-auth.js): this function reads
+// invoices with the service role key and spends the invoice-generator.com quota.
 import { createClient } from "@supabase/supabase-js";
+import { authorizeCrmRequest } from "./_crm-auth.js";
 import { google } from "googleapis";
 import { Readable } from "stream";
 
@@ -43,11 +46,8 @@ async function uploadToDrive(pdfBuffer, invId) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") return res.status(405).json({ success: false, error: "Method not allowed" });
+  const caller = await authorizeCrmRequest(req, res);
+  if (!caller) return;
 
   const apiKey = process.env.INV_API_KEY;
   if (!apiKey) return res.status(500).json({ success: false, error: "INV_API_KEY is not configured in Vercel environment variables" });

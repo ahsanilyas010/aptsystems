@@ -210,15 +210,18 @@ Google Sheet (APT_ERP)
 
 ## STEP 6 — Restrict who can log in
 
-In `src/App.jsx`, the allowed emails list controls who can access:
+In `shared/crm-access.js`, the allowed emails list controls who can access:
 
 ```javascript
-const ALLOWED_EMAILS = [
+export const CRM_ALLOWED_EMAILS = Object.freeze([
   "ahsanilyas35@gmail.com",
   "tahafayyazlp@gmail.com",
   // Add more team members here
-];
+]);
 ```
+
+The same list is enforced by the API on every request (it verifies the caller's Firebase ID
+token), so it cannot be bypassed by calling `/api/supabase` directly.
 
 Anyone who tries to log in with a Google account NOT in this list 
 will be shown an "Access Denied" screen and signed out immediately.

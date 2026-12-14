@@ -1,7 +1,10 @@
 // Vercel Serverless Function — /api/supabase
 // Handles all Supabase reads/writes directly using the service role key.
-// The CRM frontend is already gated by Firebase Auth (allowlist).
+// Every request must carry the Firebase ID token of an allowlisted CRM user: authorizeCrmRequest
+// (api/_crm-auth.js) verifies it before any action runs. The browser's own sign-in gate is not
+// relied on, because anyone can call this URL directly.
 import { createClient } from "@supabase/supabase-js";
+import { authorizeCrmRequest } from "./_crm-auth.js";
 
 function getSupabase() {
   const url = process.env.SUPABASE_URL;
@@ -14,11 +17,10 @@ function ok(res, data) { return res.status(200).json(data); }
 function err(res, msg, status = 400) { return res.status(status).json({ success: false, error: msg }); }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") return err(res, "Method not allowed", 405);
+  // Answers preflight, and rejects a foreign origin, a non-POST method, or a caller without a valid
+  // token for an allowlisted email. Nothing below runs for those.
+  const caller = await authorizeCrmRequest(req, res);
+  if (!caller) return;
 
   const { action, ...params } = req.body || {};
   let db;

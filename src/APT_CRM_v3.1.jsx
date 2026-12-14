@@ -13,9 +13,9 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { initializeApp } from "firebase/app";
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
-  signInWithEmailAndPassword
+  signInWithEmailAndPassword, sendEmailVerification
 } from "firebase/auth";
-import { getFirestore, doc, getDoc } from "firebase/firestore";
+import { checkCrmAccess, isCrmEmailAllowed } from "../shared/crm-access.js";
 import {
   LayoutDashboard, Users, FileText, CreditCard, ShoppingCart, Truck, Receipt,
   TrendingUp, Scale, Package, BarChart3, ClipboardList, Store, Bike, MapPin,
@@ -30,31 +30,10 @@ const firebaseConfig = {
 };
 const firebaseApp    = initializeApp(firebaseConfig);
 const auth           = getAuth(firebaseApp);
-const db             = getFirestore(firebaseApp);
 const googleProvider = new GoogleAuthProvider();
 
-// Who may open the CRM. Creating the account in Firebase Authentication is not
-// enough on its own: the email must also be listed here (or in Firestore at
-// crm_config/allowed_emails → { emails: [...] }, which adds to this list).
-const ALLOWED_EMAILS = [
-  "ahsanilyas35@gmail.com",
-  "tahafayyazlp@gmail.com",
-  "mamoonaasim01@gmail.com",
-  "raheeelaa.03@gmail.com",
-  "rehmanismail920@gmail.com",
-  "hameedj708@gmail.com",
-];
-
-const normEmail = e => String(e ?? "").trim().toLowerCase();
-
-async function fetchAllowedEmails() {
-  let extra = [];
-  try {
-    const snap = await getDoc(doc(db, "crm_config", "allowed_emails"));
-    if (snap.exists() && Array.isArray(snap.data().emails)) extra = snap.data().emails;
-  } catch (_) { /* network / permissions — the list above still applies */ }
-  return new Set([...ALLOWED_EMAILS, ...extra].map(normEmail).filter(Boolean));
-}
+// Who may sign in is decided by shared/crm-access.js. The API (api/_crm-auth.js) applies the
+// same check to every request, so edit the allowlist there, not here.
 
 const KNOWN_DUPLICATE_GROUPS = [
   { keepId: "C-004", mergeIds: ["C-072"] },
@@ -74,12 +53,30 @@ const KNOWN_DUPLICATE_GROUPS = [
   { keepId: "C-068", mergeIds: ["C-089"] },
 ];
 
+// POST to one of the CRM's own /api functions as the signed-in user. The API rejects any request
+// without a valid Firebase ID token for an allowlisted email, so every call must go through here.
+let tokenRenewal = null; // one renewal shared by every call that was refused at the same moment
+const renewToken = user => (tokenRenewal ??= user.getIdToken(true).finally(() => { tokenRenewal = null; }));
+
+async function apiPost(path, body) {
+  const send = async (forceRefresh) => {
+    const user = auth.currentUser;
+    if (!user) throw new Error("You are signed out. Please sign in again.");
+    // getIdToken() is cached by the SDK and renewed automatically shortly before it expires.
+    const token = await (forceRefresh ? renewToken(user) : user.getIdToken());
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+  };
+  const res = await send(false);
+  // 401 = the API did not accept the token (e.g. it expired in transit): retry once with a new one.
+  return res.status === 401 ? send(true) : res;
+}
+
 async function invoicePost(invId) {
-  const res = await fetch("/api/invoice", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ invId }),
-  });
+  const res = await apiPost("/api/invoice", { invId });
   const json = await res.json().catch(() => ({ success: false, error: "Failed to parse response" }));
   if (!json.success) throw new Error(json.error || "PDF generation failed");
   return json;
@@ -94,11 +91,7 @@ function _errMsg(val, fallback) {
 }
 
 async function sbPost(action, params = {}) {
-  const res = await fetch("/api/supabase", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...params }),
-  });
+  const res = await apiPost("/api/supabase", { action, ...params });
   const json = await res.json();
   if (!json.success) throw new Error(_errMsg(json.error, "Supabase error"));
   return json.data !== undefined ? json.data : [];
@@ -510,6 +503,40 @@ const AccessDenied = ({user,onBack}) => (
     <Btn v="danger" onClick={onBack}>Back to Sign In</Btn>
   </div>
 );
+
+// Shown to an allowlisted user whose address Firebase has not verified (a password account that
+// never confirmed its email). The API refuses such accounts, so the CRM would load but every
+// request would fail; this gives them the two ways through instead.
+const VerifyEmail = ({user,onRecheck,onLogout}) => {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const run = fn => async () => {
+    setBusy(true); setNote("");
+    try { await fn(); } catch(e) { setNote(e.message); } finally { setBusy(false); }
+  };
+  const sendLink = run(async () => {
+    await sendEmailVerification(user);
+    setNote(`Verification link sent to ${user.email}. Open it, then press "I've verified".`);
+  });
+  const recheck = run(async () => {
+    if (!(await onRecheck())) setNote("Not verified yet. Open the link in the email first.");
+  });
+  const useGoogle = run(async () => { await signInWithPopup(auth, googleProvider); await onRecheck(); });
+  return (
+    <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:G.bg,flexDirection:"column",gap:14,padding:20,textAlign:"center",fontFamily:"'DM Sans',system-ui,sans-serif"}}>
+      <div style={{fontSize:48}}>✉️</div>
+      <h2 style={{margin:0,color:G.ink}}>Verify your email</h2>
+      <p style={{color:G.muted,maxWidth:380,margin:0,fontSize:13}}>{user?.email} is approved, but the address has not been verified yet. Sign in with Google, or verify the address to continue.</p>
+      {note&&<div style={{background:G.pale,borderRadius:8,padding:"10px 14px",fontSize:12,color:G.dark,fontWeight:600,maxWidth:380}}>{note}</div>}
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"center"}}>
+        <Btn disabled={busy} onClick={useGoogle}>Continue with Google</Btn>
+        <Btn v="secondary" disabled={busy} onClick={sendLink}>Send verification email</Btn>
+        <Btn v="secondary" disabled={busy} onClick={recheck}>I've verified</Btn>
+        <Btn v="ghost" disabled={busy} onClick={onLogout}>Sign Out</Btn>
+      </div>
+    </div>
+  );
+};
 
 const LoadingScreen = ({msg}) => (
   <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",flexDirection:"column",gap:16,background:G.bg,fontFamily:"'DM Sans',system-ui,sans-serif"}}>
@@ -1293,7 +1320,7 @@ function CrmApp({ user, onLogout }) {
           {dupInfo.dupIds.size>0&&<Btn sm v={hideDupes?"secondary":"amber"} onClick={()=>setHideDupes(h=>!h)}>{hideDupes?`🔁 ${dupInfo.dupIds.size} dup hidden`:"Hide duplicates"}</Btn>}
           {dupInfo.dupIds.size>0&&<Btn sm v="danger" disabled={merging} onClick={mergeDuplicates}>{merging?"⏳ Merging…":`🔀 Merge ${dupInfo.dupIds.size} duplicate(s)`}</Btn>}
           {similarGroups.length>0&&<Btn sm v="amber" disabled={merging} onClick={()=>setModal({t:"mergeSimilar"})}>{`🔍 Review ${similarGroups.length} similar-name group${similarGroups.length===1?"":"s"}`}</Btn>}
-          {ALLOWED_EMAILS.includes(normEmail(user?.email))&&<Btn sm v="danger" disabled={merging} onClick={removeKnownDuplicates}>{merging?"⏳ Removing…":"🗑 Remove 15 Known Duplicates"}</Btn>}
+          {isCrmEmailAllowed(user?.email)&&<Btn sm v="danger" disabled={merging} onClick={removeKnownDuplicates}>{merging?"⏳ Removing…":"🗑 Remove 15 Known Duplicates"}</Btn>}
           <Btn sm v="secondary" onClick={()=>exportCsv("customers.csv",fil,[["id","ID"],["name","Name"],["area","Area"],["city","City"],["phone","Phone"]])}>⬇ Export</Btn>
           {virtualStores.length>0&&<Btn sm v="secondary" disabled={importingSb} onClick={()=>importRiderStores(virtualStores)}>{importingSb?"⏳ Importing…":`⬆ Import ${virtualStores.length} Rider Store${virtualStores.length===1?"":"s"} to Supabase`}</Btn>}
         </div>
@@ -3576,20 +3603,32 @@ export default function App() {
   const [user, setUser]           = useState(null);
   const [loginError, setLoginError] = useState("");
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async u => {
-      if (!u) {
-        // Signing a non-approved account out (below) also lands here. Keep its
-        // Access Denied screen up instead of silently returning to the login form.
-        setAuthState(s => s === "denied" ? s : "login");
-        return;
-      }
-      const allowed = await fetchAllowedEmails();
-      if (!allowed.has(normEmail(u.email))) { setUser(u); setAuthState("denied"); signOut(auth); return; }
-      setUser(u); setAuthState("app");
-    });
-    return unsub;
+  // Same decision the API makes for every request (shared/crm-access.js). Returns true if admitted.
+  const admit = useCallback(u => {
+    if (!u) {
+      // Signing a non-approved account out (below) also lands here. Keep its
+      // Access Denied screen up instead of silently returning to the login form.
+      setAuthState(s => s === "denied" ? s : "login");
+      return false;
+    }
+    const access = checkCrmAccess({ email: u.email, emailVerified: u.emailVerified });
+    setUser(u);
+    if (access.ok) { setAuthState("app"); return true; }
+    if (access.reason === "email_unverified") { setAuthState("verify"); return false; }
+    setAuthState("denied"); signOut(auth); return false;
   }, []);
+
+  useEffect(() => onAuthStateChanged(auth, admit), [admit]);
+
+  // After the user verifies (or re-signs in with Google) the auth listener does not fire again for
+  // the same account: reload the profile, take a token that carries the new status, and re-check.
+  const recheckAccess = useCallback(async () => {
+    const u = auth.currentUser;
+    if (!u) return admit(null);
+    await u.reload();
+    if (u.emailVerified) await u.getIdToken(true);
+    return admit(u);
+  }, [admit]);
 
   const handleLogin  = async () => { setLoginError(""); try { await signInWithPopup(auth, googleProvider); } catch(e) { setLoginError(e.message); } };
   const handleLogout = () => signOut(auth);
@@ -3598,5 +3637,6 @@ export default function App() {
   if (authState==="loading") return <LoadingScreen msg="Initialising APT CRM…"/>;
   if (authState==="login")   return <LoginScreen error={loginError}/>;
   if (authState==="denied")  return <AccessDenied user={user} onBack={backToLogin}/>;
+  if (authState==="verify")  return <VerifyEmail user={user} onRecheck={recheckAccess} onLogout={handleLogout}/>;
   return <CrmApp user={user} onLogout={handleLogout}/>;
 }
