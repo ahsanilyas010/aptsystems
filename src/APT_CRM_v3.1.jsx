@@ -33,23 +33,27 @@ const auth           = getAuth(firebaseApp);
 const db             = getFirestore(firebaseApp);
 const googleProvider = new GoogleAuthProvider();
 
-// Fallback list used if Firestore is unreachable; primary source is
-// Firestore at crm_config/allowed_emails → { emails: [...] }
-const FALLBACK_EMAILS = [
+// Who may open the CRM. Creating the account in Firebase Authentication is not
+// enough on its own: the email must also be listed here (or in Firestore at
+// crm_config/allowed_emails → { emails: [...] }, which adds to this list).
+const ALLOWED_EMAILS = [
   "ahsanilyas35@gmail.com",
   "tahafayyazlp@gmail.com",
   "mamoonaasim01@gmail.com",
   "raheeelaa.03@gmail.com",
-  "rehmanismail920@gmail.com"
+  "rehmanismail920@gmail.com",
+  "hameedj708@gmail.com",
 ];
 
+const normEmail = e => String(e ?? "").trim().toLowerCase();
 
 async function fetchAllowedEmails() {
+  let extra = [];
   try {
     const snap = await getDoc(doc(db, "crm_config", "allowed_emails"));
-    if (snap.exists()) return snap.data().emails ?? FALLBACK_EMAILS;
-  } catch (_) { /* network / permissions — fall through */ }
-  return FALLBACK_EMAILS;
+    if (snap.exists() && Array.isArray(snap.data().emails)) extra = snap.data().emails;
+  } catch (_) { /* network / permissions — the list above still applies */ }
+  return new Set([...ALLOWED_EMAILS, ...extra].map(normEmail).filter(Boolean));
 }
 
 const KNOWN_DUPLICATE_GROUPS = [
@@ -497,12 +501,13 @@ const LoginScreen = ({ error }) => {
   );
 };
 
-const AccessDenied = ({user,onLogout}) => (
-  <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:G.bg,flexDirection:"column",gap:14,fontFamily:"'DM Sans',system-ui,sans-serif"}}>
+const AccessDenied = ({user,onBack}) => (
+  <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:G.bg,flexDirection:"column",gap:14,padding:24,textAlign:"center",fontFamily:"'DM Sans',system-ui,sans-serif"}}>
     <div style={{fontSize:48}}>⛔</div>
     <h2 style={{margin:0,color:G.ink}}>Access Denied</h2>
-    <p style={{color:G.muted}}>{user?.email} is not authorised.</p>
-    <Btn v="danger" onClick={onLogout}>Sign Out</Btn>
+    <p style={{margin:0,color:G.muted}}>{user?.email} is not authorised.</p>
+    <p style={{margin:0,color:G.muted,fontSize:12}}>Your sign-in worked, but this email is not on the CRM's approved list. Ask the admin to add it.</p>
+    <Btn v="danger" onClick={onBack}>Back to Sign In</Btn>
   </div>
 );
 
@@ -1288,7 +1293,7 @@ function CrmApp({ user, onLogout }) {
           {dupInfo.dupIds.size>0&&<Btn sm v={hideDupes?"secondary":"amber"} onClick={()=>setHideDupes(h=>!h)}>{hideDupes?`🔁 ${dupInfo.dupIds.size} dup hidden`:"Hide duplicates"}</Btn>}
           {dupInfo.dupIds.size>0&&<Btn sm v="danger" disabled={merging} onClick={mergeDuplicates}>{merging?"⏳ Merging…":`🔀 Merge ${dupInfo.dupIds.size} duplicate(s)`}</Btn>}
           {similarGroups.length>0&&<Btn sm v="amber" disabled={merging} onClick={()=>setModal({t:"mergeSimilar"})}>{`🔍 Review ${similarGroups.length} similar-name group${similarGroups.length===1?"":"s"}`}</Btn>}
-          {FALLBACK_EMAILS.includes(user?.email)&&<Btn sm v="danger" disabled={merging} onClick={removeKnownDuplicates}>{merging?"⏳ Removing…":"🗑 Remove 15 Known Duplicates"}</Btn>}
+          {ALLOWED_EMAILS.includes(normEmail(user?.email))&&<Btn sm v="danger" disabled={merging} onClick={removeKnownDuplicates}>{merging?"⏳ Removing…":"🗑 Remove 15 Known Duplicates"}</Btn>}
           <Btn sm v="secondary" onClick={()=>exportCsv("customers.csv",fil,[["id","ID"],["name","Name"],["area","Area"],["city","City"],["phone","Phone"]])}>⬇ Export</Btn>
           {virtualStores.length>0&&<Btn sm v="secondary" disabled={importingSb} onClick={()=>importRiderStores(virtualStores)}>{importingSb?"⏳ Importing…":`⬆ Import ${virtualStores.length} Rider Store${virtualStores.length===1?"":"s"} to Supabase`}</Btn>}
         </div>
@@ -3573,9 +3578,14 @@ export default function App() {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async u => {
-      if (!u) { setAuthState("login"); setUser(null); return; }
+      if (!u) {
+        // Signing a non-approved account out (below) also lands here. Keep its
+        // Access Denied screen up instead of silently returning to the login form.
+        setAuthState(s => s === "denied" ? s : "login");
+        return;
+      }
       const allowed = await fetchAllowedEmails();
-      if (!allowed.includes(u.email)) { setUser(u); setAuthState("denied"); signOut(auth); return; }
+      if (!allowed.has(normEmail(u.email))) { setUser(u); setAuthState("denied"); signOut(auth); return; }
       setUser(u); setAuthState("app");
     });
     return unsub;
@@ -3583,9 +3593,10 @@ export default function App() {
 
   const handleLogin  = async () => { setLoginError(""); try { await signInWithPopup(auth, googleProvider); } catch(e) { setLoginError(e.message); } };
   const handleLogout = () => signOut(auth);
+  const backToLogin  = () => { setUser(null); setAuthState("login"); };
 
   if (authState==="loading") return <LoadingScreen msg="Initialising APT CRM…"/>;
   if (authState==="login")   return <LoginScreen error={loginError}/>;
-  if (authState==="denied")  return <AccessDenied user={user} onLogout={handleLogout}/>;
+  if (authState==="denied")  return <AccessDenied user={user} onBack={backToLogin}/>;
   return <CrmApp user={user} onLogout={handleLogout}/>;
 }

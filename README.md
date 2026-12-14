@@ -74,7 +74,12 @@ In [Firebase Console](https://console.firebase.google.com) → **Authentication 
 
 ### 4 — Allowed Emails
 
-The CRM restricts access to specific Google accounts. Edit `src/APT_CRM_v3.1.jsx` line ~27:
+The CRM restricts access to specific accounts. Adding a team member takes two steps. Doing only
+the first lets Firebase accept the sign-in, but the CRM still shows "Access Denied":
+
+1. Firebase Console → **Authentication → Users → Add user** (skip this if they will use
+   "Continue with Google").
+2. Add their email to `ALLOWED_EMAILS` near the top of `src/APT_CRM_v3.1.jsx`, then redeploy:
 
 ```js
 const ALLOWED_EMAILS = [
