@@ -22,6 +22,7 @@ import {
   Boxes, Link2, Map as MapIcon, FileBarChart, Settings, Menu, RefreshCw, Leaf,
   Banknote, Undo2, Building2, ClipboardCheck, ShieldCheck, Activity,
 } from "lucide-react";
+import { pictureMissing, pictureSrc, preparePicture } from "./crm/product-picture.js";
 
 const firebaseConfig = {
   apiKey:     import.meta.env.VITE_FIREBASE_API_KEY,
@@ -95,6 +96,20 @@ async function sbPost(action, params = {}) {
   const json = await res.json();
   if (!json.success) throw new Error(_errMsg(json.error, "Supabase error"));
   return json.data !== undefined ? json.data : [];
+}
+
+// Stores a picture (a data: URL from preparePicture) and returns its public address.
+async function uploadProductPicture(dataUrl) {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error("You are signed out. Please sign in again.");
+  const res = await fetch("/api/product-image", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ image: dataUrl.slice(dataUrl.indexOf(",") + 1) }),
+  });
+  const json = await res.json().catch(() => ({ success: false }));
+  if (!json.success) throw new Error(_errMsg(json.error, "The picture could not be uploaded. Please try again."));
+  return json.data.url;
 }
 
 const RIDER_HUB_TABS = new Set(["rider-orders","rider-stores","riders","locations","rider-products","store-assign","areas","rider-reports","rider-config","rider-commission"]);
@@ -294,6 +309,137 @@ const TblWrap = ({heads,rows,compact}) => (
     </table>
   </div>
 );
+
+// ── Products (Rider Hub) ──────────────────────────────────────
+// Camera and gallery are two buttons because on some Android phones the photo picker that a plain
+// file field opens has no camera in it. On a computer both open the file window.
+const PicturePicker = ({src,busy,onFile}) => {
+  const camera = useRef(null), gallery = useRef(null);
+  const pick = e => { const f=e.target.files?.[0]; e.target.value=""; if(f) onFile(f); };
+  return (
+    <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+      <div style={{width:110,height:110,borderRadius:10,border:`1.5px ${src?"solid":"dashed"} ${G.border}`,background:G.white,overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+        {src?<img src={src} alt="Product" style={{width:"100%",height:"100%",objectFit:"contain"}}/>:<span style={{fontSize:11,color:G.muted}}>No picture</span>}
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:7}}>
+        <Btn sm v="secondary" disabled={busy} onClick={()=>camera.current?.click()}>📷 Take photo</Btn>
+        <Btn sm v="secondary" disabled={busy} onClick={()=>gallery.current?.click()}>🖼 Choose from gallery</Btn>
+        <span style={{fontSize:10,color:G.muted}}>{busy?"Working…":"Riders see this picture in their app."}</span>
+      </div>
+      <input ref={camera} type="file" accept="image/*" capture="environment" onChange={pick} style={{display:"none"}}/>
+      <input ref={gallery} type="file" accept="image/*" onChange={pick} style={{display:"none"}}/>
+    </div>
+  );
+};
+
+// Defined outside CrmApp on purpose: a tab defined inside it starts over whenever CrmApp redraws
+// (a message appears, a sync ends), which would throw away a half-filled form and its photo.
+export function ProductsTab({products,loading,notify,reload,exportCsv,post=sbPost,upload=uploadProductPicture}) {
+  const [mode, setMode] = useState(null); // "add" | "edit" | "picture"
+  const [form, setForm] = useState({});
+  const [photo, setPhoto] = useState(""); // a new picture, not uploaded yet
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState("");
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const missingCount = products.filter(p=>p.active&&!p.image_url).length;
+  const showMissing = onlyMissing&&missingCount>0;
+  const filtered = products.filter(p=>{
+    if(showMissing&&(!p.active||p.image_url))return false;
+    if(!q)return true;const v=q.toLowerCase();return(p.name||"").toLowerCase().includes(v)||(p.category||"").toLowerCase().includes(v);
+  });
+  const open = (m,f) => {setForm({...f,shownPicture:f.image_url||null});setPhoto("");setError("");setMode(m);};
+  const close = () => {if(!busy)setMode(null);};
+  const set = k => e => {const v=e.target.value;setForm(f=>({...f,[k]:v}));};
+  const pickPhoto = async (file) => {
+    setBusy(true); setError("");
+    try{setPhoto(await preparePicture(file));}
+    catch(e){setError(e.message);} finally{setBusy(false);}
+  };
+  const save = async () => {
+    if(mode!=="picture"&&!(form.name||"").trim()){setError("Enter the product's name.");return;}
+    if(pictureMissing({isNew:mode==="add",active:form.active,hasPicture:Boolean(photo||form.image_url)})){
+      setError("Add a picture, or untick Active to save the product hidden from riders for now.");return;
+    }
+    setBusy(true); setError("");
+    try {
+      let image_url=form.image_url||null;
+      if(photo){
+        image_url=await upload(photo);
+        // Kept, so that a second try after a failed save does not upload the photo again.
+        setForm(f=>({...f,image_url}));setPhoto("");
+      }
+      if(mode==="picture"){await post("update_product",{id:form.id,image_url});notify("✅ Picture saved");}
+      else{
+        // Whitelist real product columns (the products table has no sale_price or unit column).
+        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active,image_url};
+        if(mode==="add"){await post("insert_product",{product:prod});notify("✅ Product added");}
+        else{await post("update_product",{id:form.id,...prod});notify("✅ Product updated");}
+      }
+      setMode(null); await reload(true);
+    } catch(e){setError(e.message);} finally{setBusy(false);}
+  };
+  const toggleActive = async (p) => {
+    if(!p.active&&!p.image_url&&!confirm(`${p.name} has no picture, so riders will see an empty box. Show it to riders anyway?`))return;
+    try{await post("update_product",{id:p.id,active:!p.active});notify(`✅ ${p.name} ${!p.active?"activated":"deactivated"}`);await reload(true);}
+    catch(e){notify("❌ "+e.message,"err");}
+  };
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+        <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search products…" style={{border:`1.5px solid ${G.border}`,borderRadius:8,padding:"5px 11px",fontSize:12,color:G.ink,background:G.bg,outline:"none",flex:"1 1 160px"}}/>
+        <Btn sm onClick={()=>open("add",{name:"",category:"",trade_price:0,current_stock:0,min_stock:0,active:true})}>+ Add Product</Btn>
+        {missingCount>0&&<Btn sm v={showMissing?"success":"amber"} onClick={()=>setOnlyMissing(v=>!v)}>{showMissing?"Show all products":`📷 No picture (${missingCount})`}</Btn>}
+        <Btn sm v="secondary" onClick={()=>exportCsv("products.csv",filtered,[["name","Name"],["category","Category"],["trade_price","Trade Price"],["current_stock","Stock"],["min_stock","Min"],["active","Active"]])}>⬇ Export</Btn>
+        <Btn sm v="secondary" onClick={()=>reload()}>↻ Refresh</Btn>
+      </div>
+      {loading?<div style={{padding:40,textAlign:"center",color:G.muted}}>⏳ Loading products…</div>:(
+      <div style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(26,92,32,0.07)"}}>
+        <TblWrap compact heads={["Picture","Name","Category","Trade","Stock","Min","Active","Action"]}
+          rows={filtered.map(p=>[
+            <button onClick={()=>open("picture",{...p})} aria-label={`${p.image_url?"Change":"Add"} picture of ${p.name}`} style={p.image_url
+              ?{width:44,height:44,padding:0,border:`1px solid ${G.border}`,borderRadius:8,background:G.white,overflow:"hidden",cursor:"pointer",display:"block"}
+              :{width:44,height:44,padding:0,border:`1.5px dashed ${G.amber}`,borderRadius:8,background:"#FFF8E1",color:G.amber,fontSize:10,fontWeight:700,cursor:"pointer",lineHeight:1.2}}>
+              {p.image_url?<img src={pictureSrc(p.image_url)} alt="" loading="lazy" style={{width:"100%",height:"100%",objectFit:"contain"}}/>:<>📷<br/>Add</>}
+            </button>,
+            <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.name}</span>,
+            <span style={{fontSize:10,color:G.muted}}>{p.category||"—"}</span>,
+            <span style={{fontSize:11}}>{fmt(p.trade_price||0)}</span>,
+            <span style={{fontSize:11,color:(p.current_stock||0)<=(p.min_stock||0)?G.red:G.ink,fontWeight:(p.current_stock||0)<=(p.min_stock||0)?700:400}}>{p.current_stock||0}</span>,
+            <span style={{fontSize:11,color:G.muted}}>{p.min_stock||0}</span>,
+            <button onClick={()=>toggleActive(p)} style={{background:p.active?"#E8F5E9":G.pink,color:p.active?G.mid:G.red,border:"none",borderRadius:20,padding:"2px 9px",fontSize:10,fontWeight:700,cursor:"pointer"}}>{p.active?"Active":"Inactive"}</button>,
+            <Btn sm v="secondary" onClick={()=>open("edit",{...p})}>✏</Btn>
+          ])}
+        />
+        {filtered.length===0&&<div style={{padding:32,textAlign:"center",color:G.muted,fontSize:12}}>No products found</div>}
+      </div>)}
+      {mode&&(
+        <Modal title={mode==="add"?"Add Product":mode==="edit"?"Edit Product":`Picture: ${form.name}`} onClose={close}>
+          <div style={{display:"flex",flexDirection:"column",gap:12}}>
+            <PicturePicker src={photo||pictureSrc(form.image_url)} busy={busy} onFile={pickPhoto}/>
+            {mode!=="picture"&&<>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Inp label="Name *" value={form.name||""} onChange={set("name")}/>
+                <Inp label="Category" value={form.category||""} onChange={set("category")}/>
+                <Inp label="Trade Price" type="number" value={form.trade_price??0} onChange={set("trade_price")}/>
+                <Inp label="Current Stock" type="number" value={form.current_stock??0} onChange={set("current_stock")}/>
+                <Inp label="Min Stock" type="number" value={form.min_stock??0} onChange={set("min_stock")}/>
+              </div>
+              <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
+                <input type="checkbox" checked={!!form.active} onChange={e=>{const v=e.target.checked;setForm(f=>({...f,active:v}));}}/> Active (visible to riders)
+              </label>
+            </>}
+            {error&&<div role="alert" style={{background:G.pink,color:G.red,borderRadius:8,padding:"9px 12px",fontSize:12,fontWeight:600}}>{error}</div>}
+            <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+              <Btn v="secondary" disabled={busy} onClick={close}>Cancel</Btn>
+              <Btn disabled={busy||(mode==="picture"&&!photo&&(form.image_url||null)===form.shownPicture)} onClick={save}>{busy?"Working…":"Save"}</Btn>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
 
 // ── PDF Download Button ───────────────────────────────────────
 // The cached URL is owned by the parent (pdfCache) and passed in as `pdfUrl`.
@@ -2679,73 +2825,6 @@ function CrmApp({ user, onLogout }) {
     );
   };
 
-  const RiderProductsTab = () => {
-    const [pModal, setPModal] = useState(null);
-    const [form, setForm] = useState({});
-    const [busy, setBusy] = useState(false);
-    const [q, setQ] = useState("");
-    const filtered = sbData.products.filter(p=>{if(!q)return true;const v=q.toLowerCase();return(p.name||"").toLowerCase().includes(v)||(p.category||"").toLowerCase().includes(v);});
-    const save = async () => {
-      setBusy(true);
-      try {
-        // Whitelist real product columns (the products table has no sale_price or unit column).
-        const prod={name:form.name,category:form.category,trade_price:Number(form.trade_price||0),current_stock:Number(form.current_stock||0),min_stock:Number(form.min_stock||0),active:!!form.active};
-        if(pModal==="add"){await sbPost("insert_product",{product:prod});notify("✅ Product added");}
-        else{await sbPost("update_product",{id:form.id,...prod});notify("✅ Product updated");}
-        setPModal(null); await loadSupabase(true);
-      } catch(e){notify("❌ "+e.message,"err");} finally{setBusy(false);}
-    };
-    const toggleActive = async (p) => {
-      try{await sbPost("update_product",{id:p.id,active:!p.active});notify(`✅ ${p.name} ${!p.active?"activated":"deactivated"}`);await loadSupabase(true);}
-      catch(e){notify("❌ "+e.message,"err");}
-    };
-    if(sbLoading)return <div style={{padding:40,textAlign:"center",color:G.muted}}>⏳ Loading products…</div>;
-    return (
-      <div style={{display:"flex",flexDirection:"column",gap:14}}>
-        <div style={{display:"flex",gap:8,alignItems:"center"}}>
-          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search products…" style={{border:`1.5px solid ${G.border}`,borderRadius:8,padding:"5px 11px",fontSize:12,color:G.ink,background:G.bg,outline:"none",flex:1}}/>
-          <Btn sm onClick={()=>{setForm({name:"",category:"",trade_price:0,current_stock:0,min_stock:0,active:true});setPModal("add");}}>+ Add Product</Btn>
-          <Btn sm v="secondary" onClick={()=>exportCsv("products.csv",filtered,[["name","Name"],["category","Category"],["trade_price","Trade Price"],["current_stock","Stock"],["min_stock","Min"],["active","Active"]])}>⬇ Export</Btn>
-          <Btn sm v="secondary" onClick={()=>loadSupabase()}>↻ Refresh</Btn>
-        </div>
-        <div style={{background:G.card,borderRadius:12,overflow:"hidden",boxShadow:"0 2px 12px rgba(26,92,32,0.07)"}}>
-          <TblWrap compact heads={["Name","Category","Trade","Stock","Min","Active","Action"]}
-            rows={filtered.map(p=>[
-              <span style={{fontWeight:700,color:G.dark,fontSize:11}}>{p.name}</span>,
-              <span style={{fontSize:10,color:G.muted}}>{p.category||"—"}</span>,
-              <span style={{fontSize:11}}>{fmt(p.trade_price||0)}</span>,
-              <span style={{fontSize:11,color:(p.current_stock||0)<=(p.min_stock||0)?G.red:G.ink,fontWeight:(p.current_stock||0)<=(p.min_stock||0)?700:400}}>{p.current_stock||0}</span>,
-              <span style={{fontSize:11,color:G.muted}}>{p.min_stock||0}</span>,
-              <button onClick={()=>toggleActive(p)} style={{background:p.active?"#E8F5E9":G.pink,color:p.active?G.mid:G.red,border:"none",borderRadius:20,padding:"2px 9px",fontSize:10,fontWeight:700,cursor:"pointer"}}>{p.active?"Active":"Inactive"}</button>,
-              <Btn sm v="secondary" onClick={()=>{setForm({...p});setPModal("edit");}}>✏</Btn>
-            ])}
-          />
-          {filtered.length===0&&<div style={{padding:32,textAlign:"center",color:G.muted,fontSize:12}}>No products found</div>}
-        </div>
-        {pModal&&(
-          <Modal title={pModal==="add"?"Add Product":"Edit Product"} onClose={()=>setPModal(null)}>
-            <div style={{display:"flex",flexDirection:"column",gap:12}}>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-                <Inp label="Name *" value={form.name||""} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/>
-                <Inp label="Category" value={form.category||""} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/>
-                <Inp label="Trade Price" type="number" value={form.trade_price||0} onChange={e=>setForm(f=>({...f,trade_price:e.target.value}))}/>
-                <Inp label="Current Stock" type="number" value={form.current_stock||0} onChange={e=>setForm(f=>({...f,current_stock:e.target.value}))}/>
-                <Inp label="Min Stock" type="number" value={form.min_stock||0} onChange={e=>setForm(f=>({...f,min_stock:e.target.value}))}/>
-              </div>
-              <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,fontWeight:600,color:G.ink,cursor:"pointer"}}>
-                <input type="checkbox" checked={!!form.active} onChange={e=>setForm(f=>({...f,active:e.target.checked}))}/> Active (visible to riders)
-              </label>
-              <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-                <Btn v="secondary" onClick={()=>setPModal(null)}>Cancel</Btn>
-                <Btn disabled={busy} onClick={save}>{busy?"Saving…":"Save"}</Btn>
-              </div>
-            </div>
-          </Modal>
-        )}
-      </div>
-    );
-  };
-
   const StoreAssignTab = () => {
     const selRider = storeAssignRider, setSelRider = setStoreAssignRider;
     const [busy, setBusy] = useState(null);
@@ -3503,7 +3582,7 @@ function CrmApp({ user, onLogout }) {
     purchases:<Purchases/>,vendors:<Vendors/>,expenses:<Expenses/>,
     pnl:<PnL/>,arap:<ARAp/>,inventory:<Inventory/>,reports:<Reports/>,
     "rider-orders":<RiderOrdersTab/>,"rider-stores":<RiderStoresTab/>,
-    riders:<RidersTab/>,locations:<LocationsTab/>,"rider-products":<RiderProductsTab/>,
+    riders:<RidersTab/>,locations:<LocationsTab/>,"rider-products":<ProductsTab products={sbData.products} loading={sbLoading} notify={notify} reload={loadSupabase} exportCsv={exportCsv}/>,
     "store-assign":<StoreAssignTab/>,areas:<AreasTab/>,"rider-reports":<RiderReportsTab/>,"rider-config":<RiderConfigTab/>,"rider-commission":<RiderCommissionTab/>,"returns":<ReturnsTab/>,
     ...Object.fromEntries(Object.entries(KAMAI_TABS).map(([id,path])=>[id,<KamaiFrame path={path}/>])),
   };
