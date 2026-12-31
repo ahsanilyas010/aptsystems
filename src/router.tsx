@@ -13,6 +13,7 @@ function LegacyFallback() {
 }
 
 const routes: RouteObject[] = [
+  { path: '/picture-demo', lazy: () => import('./picture-demo.jsx') },
   {
     // Legacy CRM: lazily loaded so Firebase never initialises on Kamai routes.
     path: '/',
