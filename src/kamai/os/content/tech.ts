@@ -13,7 +13,7 @@ export const stack: Tbl = {
     [b('Rider Delivery App'), 'PWA', 'riders2.assortedtrade.com', badge('Live', 'green'), 'Route optimisation, batched stops'],
     [b('Backend (current)'), 'Google Apps Script Web App', 'APT_GAS_API_v2.gs', badge('Retired', 'dark'), 'Replaced by Supabase. Sheets no longer updated'],
     [b('Database (live)'), 'Supabase (PostgreSQL)', 'aliegtwlfphpeyvesyvi.supabase.co', badge('Live, source of truth', 'green'), 'Enable RLS on 8 finance tables. Dedupe stores table'],
-    [b('Auth'), 'Firebase Auth (Google Sign-In)', 'Allowlist-gated in APT_CRM_v3.1.jsx', badge('Live', 'green'), 'Add team members via ALLOWED_EMAILS'],
+    [b('Auth'), 'Firebase Auth (Google Sign-In)', 'Allowlist-gated in the browser and on /api (shared/crm-access.js)', badge('Live', 'green'), 'Add team members via CRM_ALLOWED_EMAILS'],
     [b('CI/CD'), 'GitHub Actions → Vercel', 'Auto-deploy on push to main', badge('Live', 'green'), '~30 seconds per deploy'],
     [b('Public Site'), 'Static', 'kamai.assorted.group', badge('Live', 'green'), 'Dynamic catalog in M2'],
   ],

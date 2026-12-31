@@ -144,9 +144,11 @@ message; confirm against Meta's official rate card.
 
 ## g. Security follow-ups
 
-- `api/supabase.js`, `api/gas.js`, `api/invoice.js` are unauthenticated or shared-secret service-role
-  endpoints with CORS `*`. Kamai does not use them. Lock them down (Bearer token verification as in
-  `kamai-admin.js`, origin allow-list) before inviting external tenants.
+- `api/supabase.js` and `api/invoice.js` now require the Firebase ID token of an allowlisted CRM
+  user (`api/_crm-auth.js`, list in `shared/crm-access.js`) and only answer the app's own origins.
+- `api/gas.js` is still unauthenticated with CORS `*`: anyone can read and write the Apps Script
+  backend through it, with the server adding the secret key. Nothing in this repo calls it. Gate it
+  with `authorizeCrmRequest` or delete it before inviting external tenants.
 - `handle_new_user` grants `rider` to every new auth user; `kamai-admin` removes it for non-rider
   personas, but self-signups through the public sign-up form still receive it. Disable public
   sign-ups in Supabase Auth if only invited users should exist.
