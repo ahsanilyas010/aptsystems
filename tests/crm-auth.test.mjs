@@ -38,6 +38,7 @@ globalThis.fetch = async (input) => {
 const { default: supabaseHandler } = await import("../api/supabase.js");
 const { default: invoiceHandler } = await import("../api/invoice.js");
 const { verifyFirebaseIdToken } = await import("../api/_crm-auth.js");
+const { checkCrmAccess, CRM_ALLOWED_EMAILS, CRM_ADMIN_VOUCHED_EMAILS } = await import("../shared/crm-access.js");
 
 const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -96,6 +97,23 @@ test("an allowlisted address that is not verified is rejected", async () => {
     assert.equal(res.statusCode, 403);
   }
   assert.deepEqual(supabaseCalls, []);
+});
+
+test("an account an admin vouches for is served without a verified address", async () => {
+  for (const email of CRM_ADMIN_VOUCHED_EMAILS) {
+    for (const email_verified of [false, undefined, true]) {
+      assert.equal((await call(supabaseHandler, { body: { action: "stores" }, token: mint({ email, email_verified }) })).statusCode, 200);
+    }
+    const forged = mint({ email, email_verified: false }, { key: attacker.privateKey });
+    assert.equal((await call(supabaseHandler, { body: { action: "stores" }, token: forged })).statusCode, 401);
+  }
+});
+
+test("vouching applies only to the listed accounts, which are all on the allowlist", () => {
+  for (const email of CRM_ALLOWED_EMAILS) {
+    assert.equal(checkCrmAccess({ email, emailVerified: false }).ok, CRM_ADMIN_VOUCHED_EMAILS.includes(email), email);
+  }
+  for (const email of CRM_ADMIN_VOUCHED_EMAILS) assert.ok(CRM_ALLOWED_EMAILS.includes(email), email);
 });
 
 test("a token with no email is rejected", async () => {
