@@ -99,6 +99,9 @@ The email address must be verified. "Continue with Google" always is. An account
 screen: the person either presses "Continue with Google" or has a verification link emailed
 and clicks it. This is a one-time step per account.
 
+To let an account you created in Firebase skip that step, also add its email to
+`CRM_ADMIN_VOUCHED_EMAILS` in the same file. Do this only after the Firebase account exists.
+
 ### 5 — GAS Backend Updates
 
 After any changes to `APT_GAS_API_v2.gs`:

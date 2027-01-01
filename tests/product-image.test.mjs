@@ -51,7 +51,7 @@ test("nothing is stored without a valid sign-in from an approved, verified addre
   assert.equal((await call({ body, auth: token({}, attacker.privateKey) })).statusCode, 401);
   assert.equal((await call({ body, auth: token({ exp: 1000 }) })).statusCode, 401);
   assert.equal((await call({ body, auth: token({ email: "someone.else@gmail.com" }) })).statusCode, 403);
-  assert.equal((await call({ body, auth: token({ email_verified: false }) })).statusCode, 403);
+  assert.equal((await call({ body, auth: token({ email: "ahsanilyas35@gmail.com", email_verified: false }) })).statusCode, 403);
   assert.equal((await call({ body, headers: { origin: "https://evil.example" } })).statusCode, 403);
   assert.equal((await call({ body, method: "GET" })).statusCode, 405);
   assert.deepEqual(uploads, []);
