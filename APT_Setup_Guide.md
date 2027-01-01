@@ -24,11 +24,11 @@ Google Sheet (APT_ERP)
 4. Click the **+** button next to "Files" → Add a new script file
 5. Name it `API`
 6. Paste the entire contents of `APT_GAS_API.gs` into it
-7. **Change the API key on line 7:**
-   ```javascript
-   var API_KEY = "APT_SECRET_2025";  // ← Change this to something secret
-   ```
-   Write it down — you'll need it in Step 4.
+7. **Set the keys in Project Settings (gear icon) → Script Properties**, never in the code:
+   - `API_KEY`: a long random value you make up. Write it down, you'll need it in Step 4.
+   - `INV_API_KEY`: your invoice-generator.com API key.
+
+   Until `API_KEY` is set, the API answers every request with "Unauthorized".
 8. Click **Save** (Ctrl+S)
 
 ---
@@ -111,7 +111,7 @@ Google Sheet (APT_ERP)
 7. Create `.env.local` (this stays on your computer only):
    ```
    VITE_GAS_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
-   VITE_API_KEY=APT_SECRET_2025
+   VITE_API_KEY=YOUR_API_KEY
    VITE_FIREBASE_API_KEY=AIzaSy...
    VITE_FIREBASE_AUTH_DOMAIN=apt-crm.firebaseapp.com
    VITE_FIREBASE_PROJECT_ID=apt-crm
@@ -197,7 +197,7 @@ Google Sheet (APT_ERP)
    | Name | Value |
    |------|-------|
    | `VITE_GAS_URL` | Your GAS Web App URL |
-   | `VITE_API_KEY` | APT_SECRET_2025 (your secret) |
+   | `VITE_API_KEY` | The `API_KEY` value from Step 1 |
    | `VITE_FIREBASE_API_KEY` | From Firebase config |
    | `VITE_FIREBASE_AUTH_DOMAIN` | apt-crm.firebaseapp.com |
    | `VITE_FIREBASE_PROJECT_ID` | apt-crm |
@@ -248,10 +248,10 @@ After making GAS script changes:
 
 You can test your GAS API directly in your browser:
 ```
-YOUR_GAS_URL?action=customers&key=APT_SECRET_2025
-YOUR_GAS_URL?action=invoices&key=APT_SECRET_2025
-YOUR_GAS_URL?action=dashboard&key=APT_SECRET_2025
-YOUR_GAS_URL?action=all&key=APT_SECRET_2025
+YOUR_GAS_URL?action=customers&key=YOUR_API_KEY
+YOUR_GAS_URL?action=invoices&key=YOUR_API_KEY
+YOUR_GAS_URL?action=dashboard&key=YOUR_API_KEY
+YOUR_GAS_URL?action=all&key=YOUR_API_KEY
 ```
 
 Should return JSON with your real sheet data.
@@ -261,7 +261,7 @@ Should return JSON with your real sheet data.
 ## TROUBLESHOOTING
 
 **"Unauthorized" error:**
-- Check API_KEY matches exactly in GAS and Vercel env vars
+- Check `API_KEY` in Apps Script → Project Settings → Script Properties matches the Vercel env var exactly
 
 **CORS error:**
 - Make sure GAS is deployed as "Anyone can access"

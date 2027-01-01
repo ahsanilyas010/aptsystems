@@ -1,10 +1,17 @@
 // ============================================================
 
+// Secrets are never written in this file: it is in a Git repository. Set them in the Apps Script
+// editor under Project Settings > Script Properties: API_KEY and INV_API_KEY.
+// Read on use, not on load, and "" when a property is not set.
+function _secret(name) {
+  return PropertiesService.getScriptProperties().getProperty(name) || "";
+}
+
 var API_CFG = {
   SHEET_ID:    "1-L73aqBLjapsE53MTnYkJ2HvRjYlql-wM1QjgPvLs_w",
-  API_KEY:     "APT_SECRET_2025",
+  get API_KEY()     { return _secret("API_KEY"); },
   DRIVE_FOLDER:"1cCU3BBUbHE1YeTTxxOGJztMtpqplQ8sk",
-  INV_API_KEY: "sk_pXxXFBgSwoyZH1IgBusintr96QQYIoYH",
+  get INV_API_KEY() { return _secret("INV_API_KEY"); },
   TZ:          "Asia/Karachi",
   // ✅ Add your logo URL here (must be publicly accessible)
   LOGO_URL:    "https://drive.google.com/uc?export=view&id=1TV37W_HrwBq22FTHmoBZMpiDeXXxOMnI",
@@ -16,9 +23,9 @@ var API_CFG = {
 if (typeof CFG === "undefined") {
   var CFG = {
     SHEET_ID:     API_CFG.SHEET_ID,
-    API_KEY:      API_CFG.API_KEY,
+    get API_KEY()     { return API_CFG.API_KEY; },
     DRIVE_FOLDER: API_CFG.DRIVE_FOLDER,
-    INV_API_KEY:  API_CFG.INV_API_KEY,
+    get INV_API_KEY() { return API_CFG.INV_API_KEY; },
     TZ:           API_CFG.TZ,
     LOGO_URL:     API_CFG.LOGO_URL,
     CUST:         "02_Customers",
@@ -60,7 +67,10 @@ function _apiAuth(e) {
   try {
     var k = (e.parameter && e.parameter.key) ||
             (e.postData && JSON.parse(e.postData.contents || "{}").key) || "";
-    return k === API_CFG.API_KEY;
+    var expected = API_CFG.API_KEY;
+    // No key configured means nobody gets in, including callers that send no key.
+    if (!expected) { Logger.log("API_KEY is not set in Script Properties: refusing all requests"); return false; }
+    return k === expected;
   } catch(ex) {
     return false;
   }
